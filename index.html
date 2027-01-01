@@ -31,6 +31,23 @@
     </section>
 <section class="portfolio-panel"><div class="section-head"><div><p class="eyebrow">ALLOCATION</p><h2>ポートフォリオ</h2></div><span id="holdingCount" class="muted"></span></div><div class="allocation"><div id="donut" class="donut"><div class="donut-center"><strong id="donutTotal">¥0</strong><span>評価額</span></div></div><div id="legend" class="legend"></div></div><button id="restoreBackup" class="backup-restore" type="button">↶ バックアップから復元</button><div id="concentration" class="insight">保有データが揃うと構成比を分析します。</div></section>
 
+    <section class="portfolio-panel">
+      <div class="section-head"><div><p class="eyebrow">PRIVATE SYNC</p><h2>Do 投資レポート連携</h2></div></div>
+      <p id="doSyncStatus" class="muted" role="status" aria-live="polite">未連携</p>
+      <details><summary class="muted">連携の設定</summary>
+        <p class="form-help">銘柄名・市場・株数・購入単価を非公開クラウドに同期します。メモは送信しません。端末の保有データは変更されません。</p>
+        <form id="doSyncForm">
+          <label>連携コード<input id="doSyncCode" type="password" autocomplete="off" required /></label>
+          <button type="submit" class="primary" id="doSyncConnect">Doに連携</button>
+          <p class="form-help">VercelのStock Watch AIプロジェクト設定で DO_SYNC_PAIR_KEY を確認し、この端末で入力してください。</p>
+        </form>
+        <div id="doSyncActions" hidden>
+          <button type="button" class="backup-restore" id="doSyncNow">今すぐ同期</button>
+          <button type="button" class="backup-restore" id="doSyncDisconnect">連携解除・クラウドデータ削除</button>
+        </div>
+      </details>
+    </section>
+
     <section class="recommend-panel"><div class="section-head"><div><p class="eyebrow">AI WATCHLIST</p><h2>AIおすすめ候補</h2></div><span class="muted">分散重視</span></div><div id="recommendations" class="recommendations"></div></section>
 
     <section class="toolbar">
@@ -83,6 +100,6 @@
 
   <dialog id="editDialog"><form id="editForm"><div class="dialog-head"><h2>保有情報を編集</h2><button type="button" id="closeEdit" class="icon-btn">×</button></div><input id="editIndex" type="hidden" /><div id="editStockName" class="edit-stock-name"></div><label>買った時の1株価格（円）<input id="editPurchasePrice" type="number" min="0.01" step="0.01" required inputmode="decimal" /></label><label>保有株数<input id="editShares" type="number" min="0.0001" step="0.0001" required inputmode="decimal" /></label><label>購入日（任意）<input id="editPurchaseDate" type="date" /></label><label>メモ（任意）<input id="editMemo" /></label><button class="primary" type="submit">変更を保存</button></form></dialog>
 
-  <script src="app.js?v=4.45"></script>
+  <script src="app.js?v=4.46"></script>
 </body>
 </html>

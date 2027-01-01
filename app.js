@@ -716,10 +716,15 @@ async function doDigest(holdings){
 async function doRequest(body){
   const r=await fetch("/api/portfolio-sync",{method:"POST",headers:{"Content-Type":"application/json"},credentials:"same-origin",cache:"no-store",body:JSON.stringify(body)});
   const data=await r.json().catch(()=>({}));
-  if(!r.ok)throw Error(data.error||"sync_failed");
+  if(!r.ok)throw Object.assign(Error(data.error||"sync_failed"),{row:data.row,field:data.field});
   return data;
 }
 function doError(error){
+  if(error.message==="invalid_holdings"&&Number.isInteger(error.row)){
+    const fields={symbol:"銘柄コード",market:"市場",name:"銘柄名",shares:"保有株数",purchasePriceJPY:"購入単価",record:"保有情報"};
+    const field=fields[error.field]||"保有情報";
+    return `保有一覧の${error.row}番目の${field}を同期できませんでした。端末のデータは保持されています。`;
+  }
   const messages={unauthorized:"連携コードを確認してください。",another_device:"別端末が連携中です。連携済み端末で解除してください。",pair_required:"認証が切れました。連携コードを再入力してください。",initial_empty:"保有銘柄がある端末から連携してください。",local_unverified:"端末の保有データを確認できません。再読み込みまたはバックアップ復元後にお試しください。",invalid_holding:"銘柄コードが確認できない保有銘柄があります。同期は中止しました。",invalid_holdings:"一部の保有情報が同期形式に合いません。端末の記録は保持されています。"};
   return messages[error.message]||"同期に失敗しました。端末のデータは保持されています。通信回復後に再試行します。";
 }

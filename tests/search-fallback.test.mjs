@@ -69,3 +69,36 @@ test('non-string upstream company names fall back to the safe ticker',async()=>{
  assert.equal(r.code,200);
  assert.deepEqual(Array.from(r.body.results,x=>x.name),['XYZ','Berkshire']);
 });
+
+test('issuer-verified semiconductor search aliases survive upstream failure',async()=>{
+ const aliases=[
+  ['キオクシア','JP','285A.T'],['２８５Ａ','JP','285A.T'],
+  ['Ｋｉｏｘｉａ','JP','285A.T'],['ＡＳＭＬ','US','ASML'],
+  ['ラム・リサーチ','US','LRCX'],['Lam Research','US','LRCX'],
+  ['ＫＬＡ','US','KLAC'],['マイクロン','US','MU'],
+  ['ＴＳＭＣ','US','TSM'],['台湾積体電路製造','US','TSM']
+ ];
+ for(const [q,market,symbol] of aliases){
+  const r=await run({q,market},offline);
+  assert.equal(r.code,200,q);
+  assert.equal(r.body.results[0].symbol,symbol,q);
+  assert.equal(r.body.degraded,true,q);
+  assert.equal(r.headers['Cache-Control'],'no-store',q);
+ }
+});
+test('known aliases are canonicalized before requesting the upstream',async()=>{
+ const r=await run({q:'ラム・リサーチ',market:'US'},async url=>{
+  assert.equal(new URL(url).searchParams.get('q'),'LRCX');
+  return {ok:true,json:async()=>({quotes:[]})};
+ });
+ assert.equal(r.code,200);
+ assert.equal(r.body.results[0].symbol,'LRCX');
+ assert.equal(Boolean(r.body.degraded),false);
+});
+test('no semiconductor fallback maps a ticker to the wrong market',async()=>{
+ for(const [q,market] of [['キオクシア','US'],['ASML','JP'],['TSMC','JP']]){
+  const r=await run({q,market},offline);
+  assert.equal(r.code,502);
+  assert.equal(r.body.results.length,0);
+ }
+});

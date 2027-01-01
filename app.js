@@ -99,6 +99,8 @@ function save({preserveBackup=false}={}){
     const serialized=JSON.stringify(stocks);
     localStorage.setItem(KEY,serialized);
     lastKnownPrimary=serialized;
+    // Sync failures must never undo a successful local save.
+    try{if(typeof queueDoPortfolioSync==="function")queueDoPortfolioSync()}catch{}
     return true;
   }catch(e){
     // If writing the new primary failed, retain the older recovery snapshot.
@@ -669,4 +671,116 @@ function showAnalytics(s){
    if(!container.isConnected)return;
    target.innerHTML='<p class="muted">参考比較（株価・前日比）。株価の絶対値は企業間の割安度を示しません。</p>'+rows.map(x=>'<div class="peer-row"><strong>'+escapeHtml(x.symbol)+'</strong><span>'+(Number.isFinite(x.priceJPY)?yen(x.priceJPY):"取得不可")+'</span><span>'+(Number.isFinite(x.dayChangePct)?x.dayChangePct.toFixed(2)+"%":"—")+'</span></div>').join("");
  });
+}
+
+
+/* Do private portfolio sync: one-way, opt-in, no changes to local holdings. */
+const DO_DEVICE_KEY="stock-watch-do-device-v1";
+const DO_SYNC_STATE="stock-watch-do-sync-v1";
+let doSyncTimer=null,doSyncBusy=false,doSyncQueued=false;
+function doState(){
+  try{return JSON.parse(localStorage.getItem(DO_SYNC_STATE)||"null")||{}}catch{return {}}
+}
+function doSetState(state){
+  try{localStorage.setItem(DO_SYNC_STATE,JSON.stringify(state));return true}catch{return false}
+}
+function doStatus(message){
+  const el=$("#doSyncStatus");if(el)el.textContent=message;
+}
+function doRenderState(){
+  const enabled=doState().enabled===true;
+  const form=$("#doSyncForm"),actions=$("#doSyncActions");
+  if(form)form.hidden=enabled;
+  if(actions)actions.hidden=!enabled;
+  if(enabled){
+    const at=doState().updatedAt;
+    doStatus(at?"自動同期中・最終保有データ更新 "+new Date(at).toLocaleString("ja-JP"):"自動同期を準備中");
+  }else doStatus("未連携（保有データはこの端末に保存）");
+}
+function doSnapshot(){
+  // Do not export a partial recovery, an uninitialized device or stale tab.
+  const raw=localStorage.getItem(KEY);
+  if(raw===null||raw!==lastKnownPrimary)throw Error("local_unverified");
+  const parsed=JSON.parse(raw);
+  if(!validStoredPortfolio(parsed))throw Error("local_unverified");
+  const n=x=>typeof x==="number"&&Number.isFinite(x)&&x>0?x:null;
+  return parsed.map(migrate).map(s=>{
+    if(typeof s.symbol!=="string"||!s.symbol.trim()||!["JP","US"].includes(s.market))throw Error("invalid_holding");
+    return {symbol:s.symbol,market:s.market,name:String(s.name||s.symbol).slice(0,100),shares:n(s.shares),purchasePriceJPY:n(s.purchasePriceJPY)};
+  });
+}
+async function doDigest(holdings){
+  const digest=await crypto.subtle.digest("SHA-256",new TextEncoder().encode(JSON.stringify(holdings)));
+  return Array.from(new Uint8Array(digest),b=>b.toString(16).padStart(2,"0")).join("");
+}
+async function doRequest(body){
+  const r=await fetch("/api/portfolio-sync",{method:"POST",headers:{"Content-Type":"application/json"},credentials:"same-origin",cache:"no-store",body:JSON.stringify(body)});
+  const data=await r.json().catch(()=>({}));
+  if(!r.ok)throw Error(data.error||"sync_failed");
+  return data;
+}
+function doError(error){
+  const messages={unauthorized:"連携コードを確認してください。",another_device:"別端末が連携中です。連携済み端末で解除してください。",pair_required:"認証が切れました。連携コードを再入力してください。",initial_empty:"保有銘柄がある端末から連携してください。",local_unverified:"端末の保有データを確認できません。再読み込みまたはバックアップ復元後にお試しください。",invalid_holding:"銘柄コードが確認できない保有銘柄があります。同期は中止しました。",invalid_holdings:"一部の保有情報が同期形式に合いません。端末の記録は保持されています。"};
+  return messages[error.message]||"同期に失敗しました。端末のデータは保持されています。通信回復後に再試行します。";
+}
+function queueDoPortfolioSync(){
+  // In an unpaired browser no portfolio is ever sent anywhere.
+  if(!doState().enabled)return;
+  doSyncQueued=true;
+  clearTimeout(doSyncTimer);
+  doSyncTimer=setTimeout(()=>syncDoPortfolio(),500);
+}
+async function syncDoPortfolio(force=false){
+  if(!doState().enabled)return;
+  if(doSyncBusy){doSyncQueued=true;return}
+  doSyncBusy=true;doSyncQueued=false;
+  try{
+    const holdings=doSnapshot(),digest=await doDigest(holdings);
+    if(!force&&digest===doState().digest)return;
+    doStatus("保有データを同期中…");
+    const data=await doRequest({action:"update",holdings});
+    doSetState({enabled:true,digest,updatedAt:data.updatedAt});
+    doRenderState();
+  }catch(error){
+    if(error.message==="pair_required"){doSetState({enabled:false});doRenderState()}
+    doStatus(doError(error));
+  }finally{
+    doSyncBusy=false;
+    if(doSyncQueued&&doState().enabled)queueDoPortfolioSync();
+  }
+}
+$("#doSyncForm")?.addEventListener("submit",async event=>{
+  event.preventDefault();if(doSyncBusy)return;
+  const button=$("#doSyncConnect"),input=$("#doSyncCode");
+  doSyncBusy=true;button.disabled=true;
+  try{
+    const holdings=doSnapshot();
+    if(!holdings.length)throw Error("initial_empty");
+    let device=localStorage.getItem(DO_DEVICE_KEY);
+    if(!device){device=crypto.randomUUID();localStorage.setItem(DO_DEVICE_KEY,device)}
+    // Verify that this browser can record the pairing before uploading.
+    if(!doSetState({enabled:false}))throw Error("local_unverified");
+    doStatus("安全なクラウドに接続中…");
+    const data=await doRequest({action:"pair",device,code:input.value.trim(),holdings});
+    doSetState({enabled:true,digest:await doDigest(holdings),updatedAt:data.updatedAt});
+    input.value="";
+    doRenderState();
+  }catch(error){doStatus(doError(error))}
+  finally{button.disabled=false;doSyncBusy=false;if(doState().enabled)queueDoPortfolioSync()}
+});
+$("#doSyncNow")?.addEventListener("click",()=>syncDoPortfolio(true));
+$("#doSyncDisconnect")?.addEventListener("click",async()=>{
+  if(doSyncBusy||!confirm("Doとの連携を解除し、クラウド上の保有データを削除しますか？この端末内の保有データは残ります。"))return;
+  doSyncBusy=true;
+  try{
+    await doRequest({action:"disconnect"});
+    doSetState({enabled:false});doSyncQueued=false;
+    clearTimeout(doSyncTimer);doRenderState();
+  }catch(error){doStatus(doError(error))}
+  finally{doSyncBusy=false}
+});
+if($("#doSyncStatus")){
+  doRenderState();
+  if(doState().enabled)queueDoPortfolioSync();
+  window.addEventListener?.("online",()=>queueDoPortfolioSync());
 }

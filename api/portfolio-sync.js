@@ -4,7 +4,6 @@ const FILE = "do-portfolio-v1.json";
 const COOKIE = "__Host-do_portfolio_session";
 const MAX_AGE = 60 * 60 * 24 * 180;
 const DEVICE = /^[a-f0-9-]{36}$/i;
-const SYMBOL = /^[A-Za-z0-9.^=_/-]{1,32}$/;
 
 function safeEqual(a,b) {
   if(typeof a !== "string" || typeof b !== "string" || !a || !b) return false;
@@ -34,18 +33,36 @@ function sameOrigin(req) {
     return u.protocol==="https:"&&u.host===req.headers.host&&u.origin===req.headers.origin;
   }catch{return false}
 }
-function numberOrNull(n) {
+function badHolding(row,field) {
+  return Object.assign(Error("invalid_holdings"),{row,field});
+}
+function holdingText(value,row,field,{required=false}={}) {
+  if(typeof value!=="string"||value.length>256)throw badHolding(row,field);
+  // Existing portfolios may use exchange-qualified, international, or legacy
+  // ticker strings. Treat them as opaque labels, never executable instructions.
+  const clean=value.replace(/[\p{Cc}\p{Cf}]+/gu," ").trim();
+  if(required&&!clean)throw badHolding(row,field);
+  return clean;
+}
+function numberOrNull(n,row,field) {
   if(n===null)return null;
-  if(typeof n!=="number"||!Number.isFinite(n)||n<=0||n>1e12)throw Error("invalid_number");
+  if(typeof n!=="number"||!Number.isFinite(n)||n<=0||n>Number.MAX_SAFE_INTEGER)throw badHolding(row,field);
   return n;
 }
 export function validateHoldings(value) {
-  if(!Array.isArray(value)||value.length>250)throw Error("invalid_holdings");
-  return value.map(h=>{
-    if(!h||typeof h!=="object"||Array.isArray(h)||typeof h.symbol!=="string"||!SYMBOL.test(h.symbol)||!["JP","US"].includes(h.market)
-      ||typeof h.name!=="string"||h.name.length>100||/[\x00-\x1f\x7f]/.test(h.name))throw Error("invalid_holding");
-    return {symbol:h.symbol,market:h.market,name:h.name,shares:numberOrNull(h.shares),purchasePriceJPY:numberOrNull(h.purchasePriceJPY)};
+  if(!Array.isArray(value)||value.length>250)throw badHolding(null,"count");
+  return value.map((h,index)=>{
+    const row=index+1;
+    if(!h||typeof h!=="object"||Array.isArray(h))throw badHolding(row,"record");
+    const symbol=holdingText(h.symbol,row,"symbol",{required:true});
+    if(!["JP","US"].includes(h.market))throw badHolding(row,"market");
+    const name=holdingText(h.name,row,"name")||symbol;
+    return {symbol,market:h.market,name,shares:numberOrNull(h.shares,row,"shares"),purchasePriceJPY:numberOrNull(h.purchasePriceJPY,row,"purchasePriceJPY")};
   });
+}
+function validationResponse(error){
+  // Only return which field failed, never the contents of a user's holding.
+  return {error:"invalid_holdings",row:Number.isInteger(error?.row)?error.row:null,field:typeof error?.field==="string"?error.field:"record"};
 }
 
 async function blobStore() {
@@ -94,7 +111,7 @@ export function makeHandler({env=process.env,getStore=blobStore,now=Date.now}={}
         if(!safeEqual(body.code,pairKey))return send(401,{error:"unauthorized"});
         if(typeof body.device!=="string"||!DEVICE.test(body.device))return send(400,{error:"invalid_device"});
         let holdings;
-        try{holdings=validateHoldings(body.holdings)}catch{return send(400,{error:"invalid_holdings"})}
+        try{holdings=validateHoldings(body.holdings)}catch(error){return send(400,validationResponse(error))}
         if(!holdings.length)return send(400,{error:"initial_empty"});
         const store=await getStore(),previous=await store.read();
         if(previous&&previous.snapshot.device!==body.device)return send(409,{error:"another_device"});
@@ -113,7 +130,7 @@ export function makeHandler({env=process.env,getStore=blobStore,now=Date.now}={}
       }
       if(body.action!=="update")return send(400,{error:"invalid_action"});
       let holdings;
-      try{holdings=validateHoldings(body.holdings)}catch{return send(400,{error:"invalid_holdings"})}
+      try{holdings=validateHoldings(body.holdings)}catch(error){return send(400,validationResponse(error))}
       if(JSON.stringify(holdings)===JSON.stringify(previous.snapshot.holdings)){
         res.setHeader("Set-Cookie",cookie(sessionValue(device,cookieKey,now())));
         return send(200,{updatedAt:previous.snapshot.updatedAt});

@@ -79,3 +79,25 @@ test("schema allows unknown legacy shares, rejects nonnumeric values and extra f
  assert.equal(validateHoldings([holding])[0].memo,undefined);
  for(const shares of [0,-1,Infinity,NaN,"1",undefined])assert.throws(()=>validateHoldings([{...holding,shares}]));
 });
+
+test("legacy international and exchange-qualified ticker labels sync without losing records",async()=>{
+ const ctx=setup();
+ const rows=[
+  {...holding,symbol:" TYO:8035 ",name:"東京エレクトロン\n株式会社",market:"JP"},
+  {...holding,symbol:"NASDAQ:ASML",name:"ASML Holding N.V.",shares:0.025},
+  {...holding,symbol:"東京エレクトロン",name:"",market:"JP",shares:null},
+  {...holding,symbol:"EXCHANGE:EXAMPLE.WITH-A-LONG-LEGACY-SYMBOL",name:"Legacy imported"}
+ ];
+ const cookie=await pair(ctx,rows);
+ const response=await ctx.run("GET",null,readHeaders);
+ assert.equal(response.code,200);
+ assert.equal(response.body.holdings.length,4);
+ assert.deepEqual(response.body.holdings.map(h=>h.symbol),["TYO:8035","NASDAQ:ASML","東京エレクトロン","EXCHANGE:EXAMPLE.WITH-A-LONG-LEGACY-SYMBOL"]);
+ assert.equal(response.body.holdings[0].name,"東京エレクトロン 株式会社");
+ assert.equal(response.body.holdings[1].shares,0.025);
+ assert.equal(response.body.holdings[2].shares,null);
+ assert.equal(response.body.holdings[2].name,"東京エレクトロン");
+ const bad=await ctx.run("POST",{action:"update",holdings:[holding,{...holding,shares:"not a number"}]},{cookie});
+ assert.equal(bad.code,400);assert.deepEqual(bad.body,{error:"invalid_holdings",row:2,field:"shares"});
+ assert.equal(ctx.snapshot().snapshot.holdings.length,4,"invalid update must preserve cloud snapshot");
+});
